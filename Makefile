@@ -8,3 +8,8 @@ test setup compose review:
 docker-test:
 	docker build --target tests -t ogel-labs-test:local .
 	docker run --rm ogel-labs-test:local
+
+.PHONY: bundle
+bundle:
+	@node scripts/lab.mjs bundle
+	@node verify.mjs

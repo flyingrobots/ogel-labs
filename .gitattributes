@@ -1,0 +1,9 @@
+# Preserve the exact bytes audited by the offline Node runner.
+*.rs text eol=lf
+*.toml text eol=lf
+*.lock text eol=lf
+*.mjs text eol=lf
+*.ambyte text eol=lf
+*.edict text eol=lf
+*.json text eol=lf
+*.gz binary

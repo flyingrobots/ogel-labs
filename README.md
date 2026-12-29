@@ -8,7 +8,40 @@ visibility: public
 
 # OGEL Labs
 
-Which edits survive when a reviewer accepts one proposal? The composition experiment runs three Ambyte programs against the same Echo graph. OGEL uses Echo’s recorded reads and proposed write to answer that question.
+Which edits survive when a reviewer accepts one proposal? The composition experiment runs Ambyte programs against the same Echo graph. OGEL uses Echo’s recorded reads and proposed write to answer that question.
+
+## Run with Node alone
+
+Download the [source ZIP](https://github.com/flyingrobots/ogel-labs/archive/refs/heads/main.zip), extract it and open a terminal in the extracted directory. Use stock Node.js 24 or later with its built-in WASI module. No npm install, Git, Rust, Docker or network access is required after download.
+
+```sh
+node verify.mjs
+node verify.mjs conditional
+```
+
+The first command runs the portable suite. The second selects D and prints both footprints and the Echo package identity. Node may print an experimental WASI warning. A failed assertion or a bundle mismatch exits with an error.
+
+The [runner](verify.mjs) executes the Rust test harness and Echo in WebAssembly. It runs the embedded Ambyte packages and computes the observations on each run. The native suite also spawns a separate TypeScript renderer for parity. That subprocess test stays native.
+
+**Verification boundary.** The [manifest](portable/sha256.json) detects mismatched source files and bundle bytes. It cannot establish that a supplied binary came from those sources. To check compilation independently, use the native setup below, add the `wasm32-wasip1` target with `rustup target add wasm32-wasip1` and run `make bundle`. Use rustup’s Cargo and rustc. Compare the reported package identities and observations. See [third-party notices](portable/NOTICES.txt).
+
+## Experiment D
+
+[D](blocks/D.ambyte) selects an address using the mode atom, reads that atom and copies its text into the guarded footer. Mode is document state and does not appear in the HTML.
+
+| Analysis | Reads | Writes | Conflicts with |
+| --- | --- | --- | --- |
+| Before execution | Mode, heading, paragraph, footer | Footer | A and B |
+| Title path | Mode, heading, footer | Footer | A |
+| Paragraph path | Mode, paragraph, footer | Footer | B |
+
+_Table 1. One compiled package with two possible execution paths._
+
+The pinned Ambyte compiler embeds a typed `core_artifact` in the package. The [analyzer](src/composition/analysis.rs) follows address bindings and unions both arms of conditional address expressions. It resolves writes from the replacement record and uses the same input names as the Echo invocation. It handles this straight-line effect subset and refuses unknown effects and unsupported addresses. This experiment does not establish native Ambyte inference or enforcement of authored footprint clauses.
+
+Echo records the actual reads and mutation. OGEL rejects either set if it exceeds its inferred ceiling, then guards every observed revision. The [conditional test](tests/conditional.rs) checks stale and independent edits, footer changes and a mode round trip. The containment test narrows each ceiling independently and requires refusal.
+
+D’s lawpack permits six low-level reads for three node and attachment pairs. The original four-slot limit refused D. Its input limit rises from 512 to 1024 bytes for the fourth address. Neither limit identifies an element.
 
 ## Run from a fresh clone
 
@@ -27,7 +60,7 @@ Run `make setup` to prepare dependencies alone. Both interactive examples and `m
 | [Echo](https://github.com/flyingrobots/echo) | [Cargo.toml](Cargo.toml) and [Cargo.lock](Cargo.lock) | `ECHO_SOURCE` points to the same checkout Cargo uses for the Rust crates, provider and lawpack. |
 | [Ambyte](https://github.com/ambyte-lang/ambyte) | Full commit in [scripts/lab.mjs](scripts/lab.mjs) | Git fetches into `target/sources/ambyte-<sha>`. `AMBYTE` points to `target/am-build/debug/ambyte`. |
 
-_Table 1. Pinned sources and paths used by Make._
+_Table 2. Pinned sources and paths used by Make._
 
 Subsequent runs reuse both checkouts. A revision mismatch or local source edit stops setup. The article lawpack allows 128 bytes for concatenation. OGEL still rejects results over 64 bytes.
 
@@ -90,6 +123,6 @@ Try **C** to see the stale refusal, **B** to reuse the original paragraph patch,
 
 The document policy compares the complete revision vector. The element policy checks both the source observation and the destination revision. C reads the heading for content and guards the footer against a competing write. A and C share a dependency even though they write different elements. If C goes first, A can still run, leaving a credit for the earlier heading. The lab checks eligibility at application time and does not automatically refresh previously accepted output.
 
-[OGEL](src/composition.rs) projects Echo’s recorded node and attachment reads onto article elements. It gets the destination and replacement from Echo’s single atom mutation. This lab requires a destination read and allows at most one other observed element. Each revision includes the previous revision and patch digest, so restoring the text leaves earlier observations stale.
+[OGEL](src/composition.rs) projects Echo’s recorded node and attachment reads onto article elements. It gets the destination and replacement from Echo’s single atom mutation. This lab requires a destination read and tracks the complete set of observed elements. Each revision includes the previous revision and patch digest, so restoring the text leaves earlier observations stale.
 
 The source variation test recompiles C with one change from `input.heading` to `input.paragraph`. Its footer then survives A and becomes stale after B. These are runtime observations for the executed path. OGEL still decides eligibility and publishes verified overlay text in memory. The lab does not commit to Echo’s scheduler.

@@ -105,7 +105,7 @@ pub(crate) fn invocation(
 
 pub(crate) fn article(
     anchor: [u8; 32],
-    [heading, paragraph, footer]: [warp_core::NodeId; 3],
+    bindings: impl IntoIterator<Item = (&'static str, warp_core::NodeId)>,
 ) -> Result<Vec<u8>, Refusal> {
     let address = |node: warp_core::NodeId| {
         map([
@@ -114,10 +114,9 @@ pub(crate) fn article(
             ("warpId", id(WARP.0)),
         ])
     };
-    encoded(&map([
-        ("anchor", id(anchor)),
-        ("heading", address(heading)),
-        ("paragraph", address(paragraph)),
-        ("footer", address(footer)),
-    ]))
+    let mut fields = vec![(text("anchor"), id(anchor))];
+    for (name, node) in bindings {
+        fields.push((text(name), address(node)));
+    }
+    encoded(&Value::Map(fields))
 }

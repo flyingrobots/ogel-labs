@@ -15,6 +15,15 @@ const fixture = echo + '/crates/warp-core/tests/fixtures/edict-attachment-digest
 const law = read(fixture + '/edict.lawpack.json')
 const application = JSON.parse(read('blocks/application.json'))
 
+// Three distinct atom observations each require two slots (node + attachment).
+// Update the pinned canonical CBOR max_reads field. This is a count only.
+function conditionalLaw() {
+  const prefix = Buffer.from('max_reads').toString('hex')
+  if (!law.includes(prefix + '04')) throw Error('Unexpected Echo footprint law')
+  return law.replace(prefix + '04', prefix + '06')
+    .replace('"maxInputBytes": 512', '"maxInputBytes": 1024')
+}
+
 function build(name, source, legacy = false) {
   const cwd = mkdtempSync(output + '/compile-')
   const compile = kind => {
@@ -24,8 +33,9 @@ function build(name, source, legacy = false) {
   }
   cpSync(echo + '/schemas/edict-provider/package/v1', cwd + '/provider', { recursive: true })
   // Allow a bounded concatenation before the host enforces its 64-byte limit.
+  const bounds = name === 'D' ? conditionalLaw() : law
   writeFileSync(cwd + '/lawpack.json', legacy ? law :
-    law.replaceAll('atomBytes:Bytes<max=64>', 'atomBytes:Bytes<max=128>'))
+    bounds.replaceAll('atomBytes:Bytes<max=64>', 'atomBytes:Bytes<max=128>'))
   writeFileSync(cwd + '/Block.ambyte', source)
   writeFileSync(cwd + '/application.json', JSON.stringify({ ...application,
     coordinate: legacy ? 'consumer.buffers.program@1' : application.coordinate }))
@@ -34,6 +44,6 @@ function build(name, source, legacy = false) {
   copyFileSync(cwd + '/application-output/executable-operation-package.cbor', output + '/' + name + '.cbor')
 }
 
-for (const name of ['A', 'B', 'C']) build(name, read('blocks/' + name + '.ambyte'))
+for (const name of ['D', 'A', 'B', 'C']) build(name, read('blocks/' + name + '.ambyte'))
 build('alternate', read('blocks/C.ambyte').replace('input.heading', 'input.paragraph'))
 build('bump', read('fixtures/BumpBuffer.edict'), true)

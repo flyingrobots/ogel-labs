@@ -1,0 +1,41 @@
+package ogel.article@1;
+use lawpack consumer.buffers@1 digest "sha256:5e4e447f379f6550aac7de33f26d1c196eb5529aa54725430e43c252d86d9f81" as fx;
+use target echo.dpo@2 digest "sha256:4e60b1297d4d5e38bb9029d225a7074c9e0a7932792cb8644276cdf7ceeb173c" as echo;
+
+type Article = { anchor: Bytes<exact=32>, mode: fx.BufferAddress, heading: fx.BufferAddress, paragraph: fx.BufferAddress, footer: fx.BufferAddress };
+intent expand(input: Article) returns Bytes<exact=32>
+  profile fx.graphEffects basis input.anchor budget <= fx.budget
+{
+  let mode: fx.BufferAtom = fx.readBuffer(input.mode)
+    else {
+      missing(address) => fx.BufferMissing,
+      typeMismatch(address) => fx.BufferMalformed,
+      notAtom(address) => fx.BufferMalformed,
+      tooLarge(address) => fx.BufferMalformed,
+    };
+  let selected: fx.BufferAddress = if mode == b"title" then input.heading else input.paragraph;
+  let observed: fx.BufferAtom = fx.readBuffer(selected)
+    else {
+      missing(address) => fx.BufferMissing,
+      typeMismatch(address) => fx.BufferMalformed,
+      notAtom(address) => fx.BufferMalformed,
+      tooLarge(address) => fx.BufferMalformed,
+    };
+  let current: fx.BufferAtom = fx.readBuffer(input.footer)
+    else {
+      missing(address) => fx.BufferMissing,
+      typeMismatch(address) => fx.BufferMalformed,
+      notAtom(address) => fx.BufferMalformed,
+      tooLarge(address) => fx.BufferMalformed,
+    };
+  let expected = echo.attachmentValueDigest(input.footer.typeId, current);
+  let replace: fx.AtomReplace = {
+    atomBytes: observed,
+    atomType: input.footer.typeId,
+    expectedAtomDigest: expected,
+    nodeId: input.footer.nodeId,
+    warpId: input.footer.warpId,
+  };
+  let replaced: fx.Written = fx.replaceAtom(replace);
+  return expected;
+}

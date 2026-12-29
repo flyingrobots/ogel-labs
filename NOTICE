@@ -7,3 +7,7 @@ blocks/ adapts the operation and application manifest from that fixture.
 src/host.rs and src/wire.rs adapt the public attachment digest effect
 test and canonical publication helpers from that revision.
 Echo copyright James Ross Ω FLYING•ROBOTS. Apache License 2.0.
+
+portable/labs.wasm.gz contains the OGEL Labs Rust tests, Echo runtime,
+and packages compiled by Ambyte. See portable/NOTICES.txt for third-party
+notices and portable/rust-library.html.gz for Rust library notices.

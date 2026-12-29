@@ -1,5 +1,4 @@
 //! Differential checks for conditional reads, using the same package twice.
-#![cfg(any())] // Pending the conditional package and footprint API.
 use ogel_labs::{
     Refusal,
     composition::{

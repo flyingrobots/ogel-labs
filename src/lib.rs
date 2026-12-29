@@ -20,6 +20,8 @@ pub enum Refusal {
     Echo(&'static str),
     /// The patch or its readback violated the single-heading contract.
     UnexpectedPatch,
+    /// Echo observed an access outside the compiled address set.
+    OutsideFootprint,
 }
 
 /// Permission granted by the embedding application.
@@ -123,3 +125,16 @@ impl Plan {
 }
 /// Composition experiment.
 pub mod composition;
+
+// The portable harness runs the original integration tests in one WASI module.
+#[cfg(all(test, target_os = "wasi"))]
+extern crate self as ogel_labs;
+#[cfg(all(test, target_os = "wasi"))]
+#[path = "../tests/composition.rs"]
+mod composition_tests;
+#[cfg(all(test, target_os = "wasi"))]
+#[path = "../tests/conditional.rs"]
+mod conditional;
+#[cfg(all(test, target_os = "wasi"))]
+#[path = "../tests/proposal.rs"]
+mod proposal_tests;

@@ -50,3 +50,4 @@ setup()
 const action = process.argv[2]
 if (action === 'test') run('cargo', 'test', '--locked', '--workspace', '--all-features')
 else if (action === 'compose' || action === 'review') run('cargo', 'run', '--locked', '--example', action)
+else if (action === 'bundle') await import('./bundle.mjs')

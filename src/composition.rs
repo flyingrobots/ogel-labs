@@ -1,11 +1,13 @@
 //! Compare whole-document admission with per-element read and write guards.
+mod analysis;
+pub use analysis::Footprint;
 mod blocks;
 use crate::{Refusal, check, host, wire};
 pub use blocks::Block;
 use warp_core::{AtomPayload, AttachmentValue, GraphStore, NodeId, NodeRecord, WarpTickPatchV1};
 
 /// Stable addresses within the fixed article.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Element {
     /// The h1.
     Heading,
@@ -13,12 +15,24 @@ pub enum Element {
     Paragraph,
     /// The footer.
     Footer,
+    /// Selection state, omitted from rendered HTML.
+    Mode,
 }
 impl Element {
+    const ALL: [Self; 4] = [Self::Heading, Self::Paragraph, Self::Footer, Self::Mode];
+    fn name(self) -> &'static str {
+        match self {
+            Self::Heading => "heading",
+            Self::Paragraph => "paragraph",
+            Self::Footer => "footer",
+            Self::Mode => "mode",
+        }
+    }
     fn node(self) -> NodeId {
         match self {
             Self::Heading => host::BUFFER,
             Self::Paragraph => NodeId([0x76; 32]),
+            Self::Mode => NodeId([0x78; 32]),
             Self::Footer => NodeId([0x77; 32]),
         }
     }
@@ -59,6 +73,7 @@ pub struct Article {
     heading: Cell,
     paragraph: Cell,
     footer: Cell,
+    mode: Cell,
 }
 
 impl Default for Article {
@@ -67,24 +82,39 @@ impl Default for Article {
             heading: Cell::new("Portfolio"),
             paragraph: Cell::new("Selected projects"),
             footer: Cell::new("James"),
+            mode: Cell::new("title"),
         }
     }
 }
 
 /// One immutable expansion and Echo patch, captured before review.
 pub struct Edit {
-    read: Element,
+    footprint: Footprint,
+    package_id: [u8; 32],
     write: Element,
-    observed: [u8; 32],
     guard: [u8; 32],
-    whole: [[u8; 32]; 3],
+    whole: [[u8; 32]; 4],
     next: String,
     patch: WarpTickPatchV1,
 }
 impl Edit {
-    /// Semantic input to the Block.
+    /// Actual reads and writes recorded by Echo.
+    pub fn footprint(&self) -> &Footprint {
+        &self.footprint
+    }
+    /// Echo package identity, independent of document contents.
+    pub fn package_id(&self) -> [u8; 32] {
+        self.package_id
+    }
+    /// First non-target read in article order, or the guarded target.
+    /// Use `footprint()` for the complete set.
     pub fn read(&self) -> Element {
-        self.read
+        self.footprint
+            .reads
+            .iter()
+            .copied()
+            .find(|e| *e != self.write)
+            .unwrap_or(self.write)
     }
     /// The replacement target, also guarded against concurrent writes.
     pub fn write(&self) -> Element {
@@ -96,27 +126,37 @@ impl Edit {
     }
     /// A write into either footprint prevents independence.
     pub fn independent(&self, other: &Self) -> bool {
-        self.write != other.read && other.write != self.read && self.write != other.write
+        self.footprint.independent(&other.footprint)
     }
 }
 impl Article {
+    /// Select the title or paragraph and advance the mode revision on change.
+    pub fn set_title_mode(&mut self, title: bool) {
+        let text = if title { "title" } else { "paragraph" };
+        if self.mode.text != text {
+            self.mode.revision = wire::hash(&self.mode.revision, text.as_bytes());
+            self.mode.text = text.into();
+        }
+    }
     fn cell(&self, element: Element) -> &Cell {
         match element {
             Element::Heading => &self.heading,
             Element::Paragraph => &self.paragraph,
             Element::Footer => &self.footer,
+            Element::Mode => &self.mode,
         }
     }
-    fn versions(&self) -> [[u8; 32]; 3] {
+    fn versions(&self) -> [[u8; 32]; 4] {
         [
             self.heading.revision,
             self.paragraph.revision,
             self.footer.revision,
+            self.mode.revision,
         ]
     }
     fn graph(&self) -> GraphStore {
         let mut graph = host::graph(&self.heading.text);
-        for element in [Element::Paragraph, Element::Footer] {
+        for element in [Element::Paragraph, Element::Footer, Element::Mode] {
             let id = element.node();
             graph.insert_node(
                 id,
@@ -149,12 +189,15 @@ impl Article {
     }
 
     fn plan_package(&self, package: &[u8]) -> Result<Edit, Refusal> {
-        let elements = [Element::Heading, Element::Paragraph, Element::Footer];
+        self.evaluate(package, &analysis::analyze(package)?)
+    }
+    fn evaluate(&self, package: &[u8], analysis: &analysis::Analysis) -> Result<Edit, Refusal> {
+        let elements = Element::ALL;
         let nodes = elements.map(Element::node);
         let anchor = wire::hash(b"ogel.article/v1", self.versions().as_flattened());
-        let input = wire::article(anchor, nodes)?;
+        let input = wire::article(anchor, analysis.inputs.iter().map(|e| (e.name(), e.node())))?;
         let host::Effect {
-            mut reads,
+            reads,
             target,
             next,
             patch,
@@ -174,19 +217,16 @@ impl Article {
                 .ok_or(Refusal::UnexpectedPatch)
         };
         let write = element(target)?;
-        // Every replacement guards its destination. The lab admits at most
-        // one additional source, so no observed dependency can be dropped.
-        reads.remove(&target);
-        let read = element(reads.pop_first().unwrap_or(target))?;
-        if !reads.is_empty() {
-            return Err(Refusal::UnexpectedPatch);
-        }
-        let observed = self.cell(read).revision;
+        let footprint = Footprint {
+            reads: reads.into_iter().map(element).collect::<Result<_, _>>()?,
+            writes: [write].into(),
+        };
+        analysis.ceiling.admit(&footprint)?;
         let guard = self.cell(write).revision;
         Ok(Edit {
-            read,
+            footprint,
+            package_id: wire::hash(b"echo:operation-package:v1\0", package),
             write,
-            observed,
             guard,
             whole: self.versions(),
             next,
@@ -198,7 +238,10 @@ impl Article {
         match policy {
             Policy::Whole => self.versions() == edit.whole,
             Policy::Elements => {
-                self.cell(edit.read).revision == edit.observed
+                Element::ALL
+                    .into_iter()
+                    .zip(edit.whole)
+                    .all(|(e, v)| !edit.footprint.reads.contains(&e) || self.cell(e).revision == v)
                     && self.cell(edit.write).revision == edit.guard
             }
         }
@@ -222,6 +265,7 @@ impl Article {
             Element::Heading => self.heading = cell,
             Element::Paragraph => self.paragraph = cell,
             Element::Footer => self.footer = cell,
+            Element::Mode => self.mode = cell,
         }
         Ok(())
     }
@@ -242,8 +286,13 @@ mod evidence {
         let a = base.plan(A)?;
         let b = base.plan(B)?;
         let c = base.plan(C)?;
-        let alternate =
-            base.plan_package(include_bytes!(concat!(env!("OUT_DIR"), "/alternate.cbor")))?;
+        let package = include_bytes!(concat!(env!("OUT_DIR"), "/alternate.cbor"));
+        let inferred = super::analysis::analyze(package)?.ceiling;
+        assert!(inferred.independent(&A.footprint()?));
+        assert!(!inferred.independent(&B.footprint()?));
+        assert!(!C.footprint()?.independent(&A.footprint()?));
+        assert!(C.footprint()?.independent(&B.footprint()?));
+        let alternate = base.plan_package(package)?;
         assert_eq!(alternate.write(), c.write());
         assert_eq!(alternate.replacement(), "James — Selected projects");
         assert!(alternate.independent(&a));
@@ -270,5 +319,26 @@ mod evidence {
         assert_eq!(page.html(), original);
         assert_eq!(page.accept(&c, Elements), Err(Refusal::Stale));
         page.accept(&b, Elements)
+    }
+}
+
+#[cfg(test)]
+mod containment {
+    use super::{Article, Block::D, Refusal};
+    #[test]
+    fn refuses_outside_reads_and_writes() -> Result<(), Refusal> {
+        for narrow_reads in [true, false] {
+            let mut analysis = super::analysis::analyze(D.package())?;
+            if narrow_reads {
+                analysis.ceiling.reads.clear();
+            } else {
+                analysis.ceiling.writes.clear();
+            }
+            assert!(matches!(
+                Article::default().evaluate(D.package(), &analysis),
+                Err(Refusal::OutsideFootprint)
+            ));
+        }
+        Ok(())
     }
 }
