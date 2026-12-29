@@ -121,3 +121,5 @@ impl Plan {
         hex::encode(self.patch.digest())
     }
 }
+/// Composition experiment.
+pub mod composition;
