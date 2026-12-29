@@ -200,3 +200,50 @@ impl Article {
         Ok(())
     }
 }
+
+#[cfg(test)]
+mod evidence {
+    use super::{
+        Article,
+        Block::{A, B, C},
+        Policy::Elements,
+        Refusal,
+    };
+
+    #[test]
+    #[ignore = "awaiting source-driven Ambyte plans"]
+    fn changing_only_the_program_reverses_the_dependency() -> Result<(), Refusal> {
+        let base = Article::default();
+        let a = base.plan(A)?;
+        let b = base.plan(B)?;
+        let c = base.plan(C)?;
+        let alternate = base.plan(C)?;
+        assert_eq!(alternate.write(), c.write());
+        assert_eq!(alternate.replacement(), "James — Selected projects");
+        assert!(alternate.independent(&a));
+        assert!(!alternate.independent(&b));
+        let mut page = base.clone();
+        page.accept(&a, Elements)?;
+        assert!(!page.eligible(&c, Elements));
+        page.accept(&alternate, Elements)?;
+        let mut page = base;
+        page.accept(&b, Elements)?;
+        assert_eq!(page.accept(&alternate, Elements), Err(Refusal::Stale));
+        page.accept(&c, Elements)
+    }
+
+    #[test]
+    #[ignore = "awaiting source-driven Ambyte plans"]
+    fn restored_text_does_not_restore_the_observation() -> Result<(), Refusal> {
+        let mut page = Article::default();
+        let original = page.html();
+        let c = page.plan(C)?;
+        let b = page.plan(B)?;
+        page.accept(&page.plan(A)?, Elements)?;
+        assert_ne!(page.html(), original);
+        page.accept(&page.plan(A)?, Elements)?;
+        assert_eq!(page.html(), original);
+        assert_eq!(page.accept(&c, Elements), Err(Refusal::Stale));
+        page.accept(&b, Elements)
+    }
+}
