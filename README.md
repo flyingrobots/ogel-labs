@@ -8,6 +8,8 @@ visibility: public
 
 # OGEL Labs
 
+[Try the conditional edit demo](DEMO.md) to see when an edit makes a reviewed proposal stale.
+
 Which edits survive when a reviewer accepts one proposal? The composition experiment runs Ambyte programs against the same Echo graph. OGEL uses Echo’s recorded reads and proposed write to answer that question.
 
 ## Run with Node alone
