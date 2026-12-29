@@ -8,7 +8,6 @@ use ogel_labs::Document;
 use std::process::Command;
 
 #[test]
-#[ignore = "pending grant and TypeScript comparison"]
 fn typescript_and_echo_agree_on_static_output() {
     let document = Document::new("Portfolio").unwrap();
     for title in ["Wesley", "Rust & TypeScript", "一 < 二 > zero", ""] {

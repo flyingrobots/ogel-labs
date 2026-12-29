@@ -17,7 +17,8 @@ fn encoded(value: &Value) -> Result<Vec<u8>, Refusal> {
 pub(crate) fn hash(domain: &[u8], data: &[u8]) -> [u8; 32] {
     let mut h = blake3::Hasher::new();
     h.update(domain);
-    h.update(&data.len().to_le_bytes());
+    let size = u64::try_from(data.len()).unwrap_or(u64::MAX);
+    h.update(&size.to_le_bytes());
     h.update(data);
     h.finalize().into()
 }

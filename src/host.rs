@@ -82,6 +82,9 @@ fn install(host: &mut EffectPackageHost) -> Result<warp_core::InstalledEchoOpera
     let bytes = hex::decode(include_str!("../fixtures/bump.hex").trim())
         .map_err(|_| Refusal::Echo("fixture"))?;
     let identity = wire::hash(b"echo:operation-package:v1\0", &bytes);
+    if hex::encode(identity) != "5c0276fa2e762d4d726cffb8e2d65481749b55342f1e1db2d99c79fbab1e4564" {
+        return Err(Refusal::Echo("package identity"));
+    }
     let policy =
         EchoOperationAdmissionPolicy::exact(identity, OPERATION, authority(), budget(ADMITTED));
     let admitted = host
@@ -102,7 +105,7 @@ fn derive_with_policy(
     anchor: [u8; 32],
     current: &str,
     next: &str,
-    _grant: [u8; 32],
+    grant: [u8; 32],
 ) -> Result<WarpTickPatchV1, Refusal> {
     let (mut host, head) = host(current)?;
     let installed = install(&mut host)?;
@@ -115,11 +118,15 @@ fn derive_with_policy(
         .echo_operation_evaluation_basis_v1(head, wire::application_basis(&input))
         .map_err(|_| Refusal::Echo("basis"))?;
     let envelope = wire::invocation(&installed, head, basis, &input, ADMITTED)?;
-    let policy =
-        EchoOperationInvocationAdmissionPolicy::new(authority(), [9; 32], budget(ADMITTED));
+    let policy = EchoOperationInvocationAdmissionPolicy::new(authority(), grant, budget(ADMITTED));
     let invoked = host
         .admit_echo_operation_invocation(&policy, &envelope)
-        .map_err(|_| Refusal::Echo("invocation"))?;
+        .map_err(|err| match err.kind() {
+            warp_core::EchoOperationInvocationAdmissionErrorKind::AuthorityGrantMismatch => {
+                Refusal::GrantMismatch
+            }
+            _ => Refusal::Echo("invocation"),
+        })?;
     let mut frame = host
         .effect_evaluation_frame_v1(basis, &[], 0, budget(ADMITTED), limits())
         .map_err(|_| Refusal::Echo("frame"))?
@@ -139,8 +146,10 @@ fn derive_with_policy(
     let done = frame
         .into_effect_evaluation(1 << 20)
         .map_err(|_| Refusal::Echo("evidence"))?;
-    if !matches!(done.mutations(),[EffectMutation::ReplaceAtom{node,atom,..}] if *node==key && atom.type_id==ATOM_TYPE && atom.bytes.as_ref()==next.as_bytes())
-    {
+    let [EffectMutation::ReplaceAtom { node, atom, .. }] = done.mutations() else {
+        return Err(Refusal::UnexpectedPatch);
+    };
+    if *node != key || atom.type_id != ATOM_TYPE || atom.bytes.as_ref() != next.as_bytes() {
         return Err(Refusal::UnexpectedPatch);
     }
     let derived = host
@@ -167,7 +176,6 @@ pub(crate) fn preview(current: &str, patch: &WarpTickPatchV1) -> Result<String, 
 mod tests {
     use super::*;
     #[test]
-    #[ignore = "pending grant and TypeScript comparison"]
     fn echo_refuses_a_grant_other_than_the_envelope_grant() {
         assert_eq!(
             derive_with_policy([1; 32], "Portfolio", "Wesley", [8; 32]),
