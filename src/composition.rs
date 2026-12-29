@@ -1,63 +1,202 @@
-//! Pending composition experiment.
-use crate::Refusal;
-#[derive(Clone, Copy)]
-/// Pending the composition experiment.
-pub enum Block {
-    /// Pending composition.
-    A,
-    /// Pending composition.
-    B,
-    /// Pending composition.
-    C,
-}
+//! Compare whole-document admission with per-element read and write guards.
+mod blocks;
+use crate::{Refusal, check, host, wire};
+pub use blocks::Block;
+use warp_core::{AtomPayload, AttachmentValue, GraphStore, NodeId, NodeRecord, WarpTickPatchV1};
+
+/// Stable addresses within the fixed article.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-/// Pending the composition experiment.
 pub enum Element {
-    /// Pending composition.
+    /// The h1.
     Heading,
-    /// Pending composition.
+    /// The paragraph.
     Paragraph,
-    /// Pending composition.
+    /// The footer.
     Footer,
 }
-#[derive(Clone, Copy, PartialEq, Eq)]
-/// Pending the composition experiment.
+impl Element {
+    fn node(self) -> NodeId {
+        match self {
+            Self::Heading => host::BUFFER,
+            Self::Paragraph => NodeId([0x76; 32]),
+            Self::Footer => NodeId([0x77; 32]),
+        }
+    }
+}
+
+/// How much of the original document must still match?
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Policy {
-    /// Pending composition.
+    /// Compare every revision.
     Whole,
-    /// Pending composition.
+    /// Compare only observations and write targets.
     Elements,
 }
-#[derive(Clone, Default)]
-/// Pending the composition experiment.
-pub struct Article(String);
-/// Pending the composition experiment.
-pub struct Edit;
+
+#[derive(Clone)]
+struct Cell {
+    text: String,
+    revision: [u8; 32],
+}
+impl Cell {
+    fn new(text: &str) -> Self {
+        Self {
+            text: text.into(),
+            revision: wire::hash(b"ogel.element/v1", text.as_bytes()),
+        }
+    }
+    fn escaped(&self) -> String {
+        self.text
+            .replace('&', "&amp;")
+            .replace('<', "&lt;")
+            .replace('>', "&gt;")
+    }
+}
+
+/// An article with one version chain per element.
+#[derive(Clone)]
+pub struct Article {
+    heading: Cell,
+    paragraph: Cell,
+    footer: Cell,
+}
+
+impl Default for Article {
+    fn default() -> Self {
+        Self {
+            heading: Cell::new("Portfolio"),
+            paragraph: Cell::new("Selected projects"),
+            footer: Cell::new("James"),
+        }
+    }
+}
+
+/// One immutable expansion and Echo patch, captured before review.
+pub struct Edit {
+    read: Element,
+    write: Element,
+    observed: [u8; 32],
+    guard: [u8; 32],
+    whole: [[u8; 32]; 3],
+    next: String,
+    patch: WarpTickPatchV1,
+}
 impl Edit {
-    /// Pending the composition experiment.
+    /// Semantic input to the Block.
     pub fn read(&self) -> Element {
-        Element::Heading
+        self.read
     }
-    /// Pending the composition experiment.
+    /// The replacement target, also guarded against concurrent writes.
     pub fn write(&self) -> Element {
-        Element::Heading
+        self.write
     }
-    /// Pending the composition experiment.
-    pub fn independent(&self, _other: &Self) -> bool {
-        false
+    /// Proposed plain text.
+    pub fn replacement(&self) -> &str {
+        &self.next
+    }
+    /// A write into either footprint prevents independence.
+    pub fn independent(&self, other: &Self) -> bool {
+        self.write != other.read && other.write != self.read && self.write != other.write
     }
 }
 impl Article {
-    /// Pending the composition experiment.
-    pub fn plan(&self, _block: Block) -> Result<Edit, Refusal> {
-        Err(Refusal::Echo("composition pending"))
+    fn cell(&self, element: Element) -> &Cell {
+        match element {
+            Element::Heading => &self.heading,
+            Element::Paragraph => &self.paragraph,
+            Element::Footer => &self.footer,
+        }
     }
-    /// Pending the composition experiment.
-    pub fn accept(&mut self, _edit: &Edit, _policy: Policy) -> Result<(), Refusal> {
-        Err(Refusal::Stale)
+    fn versions(&self) -> [[u8; 32]; 3] {
+        [
+            self.heading.revision,
+            self.paragraph.revision,
+            self.footer.revision,
+        ]
     }
-    /// Pending the composition experiment.
+    fn graph(&self) -> GraphStore {
+        let mut graph = host::graph(&self.heading.text);
+        for element in [Element::Paragraph, Element::Footer] {
+            let id = element.node();
+            graph.insert_node(
+                id,
+                NodeRecord {
+                    ty: host::BUFFER_TYPE,
+                },
+            );
+            let atom = AtomPayload::new(
+                host::ATOM_TYPE,
+                self.cell(element).text.as_bytes().to_vec().into(),
+            );
+            graph.set_node_attachment(id, Some(AttachmentValue::Atom(atom)));
+        }
+        graph
+    }
+    /// Render the three cells as text in document order.
     pub fn html(&self) -> String {
-        self.0.clone()
+        format!(
+            "<article>\n  <h1>{}</h1>\n  <p>{}</p>\n  <footer>{}</footer>\n</article>",
+            self.heading.escaped(),
+            self.paragraph.escaped(),
+            self.footer.escaped()
+        )
+    }
+    /// Run the Block once, then ask Echo to derive a guarded replacement.
+    /// # Errors
+    /// Refuses oversized output or a failed Echo evaluation.
+    pub fn plan(&self, block: Block) -> Result<Edit, Refusal> {
+        let blocks::Rule {
+            read,
+            write,
+            expand,
+        } = block.rule();
+        let source = self.cell(read);
+        let next = expand(&source.text);
+        check(&next)?;
+        let observed = source.revision;
+        let guard = self.cell(write).revision;
+        let anchor = wire::hash(&read.node().0, &wire::hash(&observed, &guard));
+        let patch = host::derive_on(self.graph(), write.node(), anchor, &next, [9; 32])?;
+        Ok(Edit {
+            read,
+            write,
+            observed,
+            guard,
+            whole: self.versions(),
+            next,
+            patch,
+        })
+    }
+    /// Check the original observation without rerunning the author.
+    pub fn eligible(&self, edit: &Edit, policy: Policy) -> bool {
+        match policy {
+            Policy::Whole => self.versions() == edit.whole,
+            Policy::Elements => {
+                self.cell(edit.read).revision == edit.observed
+                    && self.cell(edit.write).revision == edit.guard
+            }
+        }
+    }
+    /// Replay the original patch on a current overlay and publish only its target.
+    /// # Errors
+    /// Rejects stale observations, clobbered writes or divergent Echo readback.
+    pub fn accept(&mut self, edit: &Edit, policy: Policy) -> Result<(), Refusal> {
+        if !self.eligible(edit, policy) {
+            return Err(Refusal::Stale);
+        }
+        let text = host::preview_on(self.graph(), edit.write.node(), &edit.patch)?;
+        if text != edit.next {
+            return Err(Refusal::UnexpectedPatch);
+        }
+        let cell = Cell {
+            text,
+            revision: wire::hash(&edit.guard, &edit.patch.digest()),
+        };
+        match edit.write {
+            Element::Heading => self.heading = cell,
+            Element::Paragraph => self.paragraph = cell,
+            Element::Footer => self.footer = cell,
+        }
+        Ok(())
     }
 }

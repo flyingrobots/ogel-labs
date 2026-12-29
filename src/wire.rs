@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Echo invocation envelope adapted from Echo's public attachment digest fixture.
 use crate::Refusal;
-use crate::host::{ATOM_TYPE, BUFFER, WARP};
+use crate::host::{ATOM_TYPE, WARP};
 use echo_edict_canonical::{CanonicalValueV1 as Value, encode_canonical_cbor_v1};
 use warp_core::{EchoOperationApplicationBasisV1, WriterHeadKey};
 
@@ -26,13 +26,17 @@ fn id(bytes: impl AsRef<[u8]>) -> Value {
     Value::Bytes(bytes.as_ref().to_vec())
 }
 
-pub(crate) fn input(anchor: [u8; 32], next: &[u8]) -> Result<Vec<u8>, Refusal> {
+pub(crate) fn input(
+    target: warp_core::NodeId,
+    anchor: [u8; 32],
+    next: &[u8],
+) -> Result<Vec<u8>, Refusal> {
     encoded(&map([
         ("anchor", id(anchor)),
         (
             "buffer",
             map([
-                ("nodeId", id(BUFFER.0)),
+                ("nodeId", id(target.0)),
                 ("typeId", id(ATOM_TYPE.0)),
                 ("warpId", id(WARP.0)),
             ]),

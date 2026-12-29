@@ -11,7 +11,7 @@ use warp_core::{
 };
 const OPERATION: &str = "consumer.buffers.program@1.bump";
 const AUTHORITY_LABEL: &[u8] = b"consumer.buffers.authority/v1";
-const BUFFER_TYPE: TypeId = TypeId([0x7b; 32]);
+pub(crate) const BUFFER_TYPE: TypeId = TypeId([0x7b; 32]);
 /// The Buffer atom type, which is the frozen vector's atom type `02…`.
 pub(crate) const ATOM_TYPE: TypeId = TypeId([0x02; 32]);
 pub(crate) const WARP: WarpId = WarpId([0x71; 32]);
@@ -36,7 +36,7 @@ fn limits() -> EvaluationLimits {
         max_output_bytes: 65_536,
     }
 }
-fn graph(text: &str) -> GraphStore {
+pub(crate) fn graph(text: &str) -> GraphStore {
     let mut store = GraphStore::new(WARP);
     store.insert_node(ROOT, NodeRecord { ty: BUFFER_TYPE });
     store.insert_node(BUFFER, NodeRecord { ty: BUFFER_TYPE });
@@ -50,8 +50,7 @@ fn graph(text: &str) -> GraphStore {
     store
 }
 
-fn host(text: &str) -> Result<(EffectPackageHost, WriterHeadKey), Refusal> {
-    let store = graph(text);
+fn host(store: GraphStore) -> Result<(EffectPackageHost, WriterHeadKey), Refusal> {
     let state =
         WorldlineState::from_root_store(store.clone(), ROOT).map_err(|_| Refusal::Echo("root"))?;
     let head = WriterHeadKey {
@@ -99,21 +98,22 @@ pub(crate) fn derive(
     current: &str,
     next: &str,
 ) -> Result<WarpTickPatchV1, Refusal> {
-    derive_with_policy(anchor, current, next, [9; 32])
+    derive_on(graph(current), BUFFER, anchor, next, [9; 32])
 }
-fn derive_with_policy(
+pub(crate) fn derive_on(
+    store: GraphStore,
+    target: NodeId,
     anchor: [u8; 32],
-    current: &str,
     next: &str,
     grant: [u8; 32],
 ) -> Result<WarpTickPatchV1, Refusal> {
-    let (mut host, head) = host(current)?;
+    let (mut host, head) = host(store)?;
     let installed = install(&mut host)?;
     let program = installed
         .program()
         .as_effect_program()
         .ok_or(Refusal::Echo("program type"))?;
-    let input = wire::input(anchor, next.as_bytes())?;
+    let input = wire::input(target, anchor, next.as_bytes())?;
     let basis = host
         .echo_operation_evaluation_basis_v1(head, wire::application_basis(&input))
         .map_err(|_| Refusal::Echo("basis"))?;
@@ -134,7 +134,7 @@ fn derive_with_policy(
         .map_err(|_| Refusal::Echo("footprint"))?;
     let key = NodeKey {
         warp_id: WARP,
-        local_id: BUFFER,
+        local_id: target,
     };
     let reads = [TypedNodeRead {
         node: key,
@@ -159,14 +159,21 @@ fn derive_with_policy(
 }
 
 pub(crate) fn preview(current: &str, patch: &WarpTickPatchV1) -> Result<String, Refusal> {
-    let state = WorldlineState::from_root_store(graph(current), ROOT)
-        .map_err(|_| Refusal::Echo("overlay"))?;
+    preview_on(graph(current), BUFFER, patch)
+}
+pub(crate) fn preview_on(
+    graph: GraphStore,
+    target: NodeId,
+    patch: &WarpTickPatchV1,
+) -> Result<String, Refusal> {
+    let state =
+        WorldlineState::from_root_store(graph, ROOT).map_err(|_| Refusal::Echo("overlay"))?;
     let mut overlay = state.warp_state().clone();
     patch
         .apply_to_state(&mut overlay)
         .map_err(|_| Refusal::Echo("apply"))?;
     let store = overlay.store(&WARP).ok_or(Refusal::UnexpectedPatch)?;
-    let Some(AttachmentValue::Atom(atom)) = store.node_attachment(&BUFFER) else {
+    let Some(AttachmentValue::Atom(atom)) = store.node_attachment(&target) else {
         return Err(Refusal::UnexpectedPatch);
     };
     String::from_utf8(atom.bytes.to_vec()).map_err(|_| Refusal::UnexpectedPatch)
@@ -178,7 +185,7 @@ mod tests {
     #[test]
     fn echo_refuses_a_grant_other_than_the_envelope_grant() {
         assert_eq!(
-            derive_with_policy([1; 32], "Portfolio", "Wesley", [8; 32]),
+            derive_on(graph("Portfolio"), BUFFER, [1; 32], "Wesley", [8; 32]),
             Err(Refusal::GrantMismatch)
         );
     }

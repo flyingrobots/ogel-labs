@@ -23,7 +23,6 @@ fn both_orders(left: Block, right: Block, expected: &str) {
     }
 }
 #[test]
-#[ignore = "pending article composition"]
 fn heading_and_paragraph_commute() {
     both_orders(
         A,
@@ -32,7 +31,6 @@ fn heading_and_paragraph_commute() {
     );
 }
 #[test]
-#[ignore = "pending article composition"]
 fn paragraph_and_footer_commute() {
     both_orders(
         B,
@@ -41,7 +39,6 @@ fn paragraph_and_footer_commute() {
     );
 }
 #[test]
-#[ignore = "pending article composition"]
 fn only_the_fine_policy_preserves_the_original_paragraph_plan() {
     let base = Article::default();
     let [a, b, c] = [A, B, C].map(|block| base.plan(block).unwrap());
@@ -66,7 +63,6 @@ fn only_the_fine_policy_preserves_the_original_paragraph_plan() {
     }
 }
 #[test]
-#[ignore = "pending article composition"]
 fn repeating_c_conflicts_on_its_write_even_if_its_read_is_current() {
     let mut page = Article::default();
     let c = page.plan(C).unwrap();

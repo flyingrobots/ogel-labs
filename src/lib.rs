@@ -1,4 +1,4 @@
-//! A single heading as an Echo atom. Plans preview an isolated overlay.
+//! Preview and compose guarded Echo patches on document elements.
 #![forbid(unsafe_code)]
 #![deny(missing_docs, clippy::print_stdout, clippy::print_stderr, clippy::exit)]
 mod host;

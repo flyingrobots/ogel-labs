@@ -10,7 +10,7 @@ visibility: public
 
 Can a Block propose a document change through Echo without committing it? Yes, for one plain-text heading. This experiment uses Echo’s public `EffectPackageHost` to derive a replacement patch and applies the patch to a temporary graph for preview.
 
-## Try it
+## Try a single heading
 
 Use Rust 1.100.1. The first build downloads the pinned Echo revision and Cargo dependencies. This runnable example needs no separate Ambyte compiler.
 
@@ -43,3 +43,19 @@ The [proposal tests](tests/proposal.rs) check preview isolation, repeatability, 
 ## Provenance
 
 [Echo’s public attachment digest fixture](https://github.com/flyingrobots/echo/tree/845b53191fa487233b6e99f51af0c02551cdb06b/crates/warp-core/tests/fixtures/edict-attachment-digest) supplies the source and executable package. The package is stored as [bump.hex](fixtures/bump.hex). The adapter uses Echo’s canonical CBOR, BLAKE3 for Echo identities and local revisions, and hex for fixture decoding and readable patch IDs. See [NOTICE](NOTICE) and the [Apache 2.0 license](LICENSE).
+
+## Compose three Blocks
+
+Run the second experiment with the same Rust toolchain.
+
+```sh
+cargo run --locked --example compose
+```
+
+The [three rules](src/composition/blocks.rs) each receive only their declared input text. A capitalizes the heading, B extends the paragraph and C writes the observed heading into the footer credit. All three plans start from the same article. The walkthrough applies A+B and B+C in both orders on separate copies and checks the final HTML. It then accepts A alone.
+
+Try **C** to see the stale refusal, **B** to reuse the original paragraph patch, then **F** and **C** to observe the new title and accept the revised credit. Press Enter after each key. **R** restores the initial article and all three original plans. **Q** exits.
+
+The document policy compares the complete revision vector. The element policy checks both the source observation and the destination revision. C reads the heading for content and guards the footer against a competing write. A and C share a dependency even though they write different elements. If C goes first, A can still run, leaving a credit for the earlier heading. The lab checks eligibility at application time and does not automatically refresh previously accepted output.
+
+[OGEL](src/composition.rs) tracks semantic observations and evaluates these policies. Echo sees three separately addressed atoms in one graph. The pinned operation reads its target and derives a guarded replacement. OGEL applies that patch to an overlay of the current graph and publishes the verified target text. The heading that C observed is an OGEL dependency outside the fixture’s own read set. This experiment does not change Echo’s admission rules or commit a patch to an Echo scheduler.
