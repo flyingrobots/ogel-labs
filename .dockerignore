@@ -1,0 +1,15 @@
+**
+!Cargo.toml
+!Cargo.lock
+!rust-toolchain.toml
+!Makefile
+!build.rs
+!compile.ts
+!blocks/
+!examples/
+!fixtures/
+!scripts/
+!src/
+!tests/
+!LICENSE
+!NOTICE

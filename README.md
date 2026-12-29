@@ -10,23 +10,44 @@ visibility: public
 
 Which edits survive when a reviewer accepts one proposal? The composition experiment runs three Ambyte programs against the same Echo graph. OGEL uses Echo’s recorded reads and proposed write to answer that question.
 
-## Build the programs
+## Run from a fresh clone
 
-Use Rust 1.100.1 and Node.js 24 or later. From the lab root, build the [Ambyte compiler](https://github.com/flyingrobots/ambyte) in a separate checkout.
+Install Git, GNU Make, Node.js 24 or later, rustup and the native build tools for Rust. The [toolchain file](rust-toolchain.toml) selects Rust 1.100.1. The first run needs network access.
 
 ```sh
-git clone https://github.com/flyingrobots/ambyte.git target/ambyte-src
-git -C target/ambyte-src checkout 92f6adf2393557013c6e327a12119276f00d3e6a
-cargo build --locked --manifest-path target/ambyte-src/Cargo.toml -p ambyte-cli --bin ambyte --target-dir "$PWD/target/am-build"
-cargo run --locked --example compose
+git clone https://github.com/flyingrobots/ogel-labs.git
+cd ogel-labs
+make test
 ```
 
-Alternatively set `AMBYTE` to the absolute path of an existing compiler. Cargo fetches Echo. If its checkout lives outside Cargo’s standard cache, set `ECHO_SOURCE` to the pinned checkout. The [build driver](blocks/build.mjs) compiles the buffer lawpack and each application into Cargo’s output directory. The article lawpack allows 128 bytes for concatenation. OGEL still rejects results over 64 bytes.
+Run `make setup` to prepare dependencies alone. Both interactive examples and `make test` run setup automatically. The [setup script](scripts/lab.mjs) verifies the Git revisions and working trees, builds the compiler with its lockfile and passes absolute paths to the [build driver](blocks/build.mjs).
+
+| Dependency | Pin | Build input |
+| --- | --- | --- |
+| [Echo](https://github.com/flyingrobots/echo) | [Cargo.toml](Cargo.toml) and [Cargo.lock](Cargo.lock) | `ECHO_SOURCE` points to the same checkout Cargo uses for the Rust crates, provider and lawpack. |
+| [Ambyte](https://github.com/ambyte-lang/ambyte) | Full commit in [scripts/lab.mjs](scripts/lab.mjs) | Git fetches into `target/sources/ambyte-<sha>`. `AMBYTE` points to `target/am-build/debug/ambyte`. |
+
+_Table 1. Pinned sources and paths used by Make._
+
+Subsequent runs reuse both checkouts. A revision mismatch or local source edit stops setup. The article lawpack allows 128 bytes for concatenation. OGEL still rejects results over 64 bytes.
+
+## Run in Docker
+
+With Docker and Make installed, run `make docker-test` from the clone. With Docker alone, use the same two commands directly.
+
+```sh
+docker build --target tests -t ogel-labs-test:local .
+docker run --rm ogel-labs-test:local
+```
+
+The [Dockerfile](Dockerfile) pins the Rust and Node images by digest. The test container runs `make test` against a copy of the sources. It needs network access for dependencies. Each run starts with fresh build outputs and leaves the host checkout untouched.
+
+For development, use **Dev Containers: Reopen in Container** in VS Code. The [Dev Container](.devcontainer/devcontainer.json) runs `make setup` on creation. Run `make test`, `make review` or `make compose` in its terminal. A Docker volume keeps Linux build outputs separate from the host’s `target/` directory.
 
 ## Try a single heading
 
 ```sh
-cargo run --locked --example review
+make review
 ```
 
 Enter two alternatives such as `Wesley & Echo` and `Ambyte`. Compare the escaped HTML and patch identities. The source still reads `Portfolio`. Choose A or B to accept one edit in memory, or press Enter to leave it unchanged. A separate replay checks that the competing edit is stale after the chosen edit. Exiting discards the session.
@@ -44,7 +65,7 @@ The fixture limits each heading to 64 UTF-8 bytes. The caller supplies the repla
 The runnable checks require Node.js 24 or later for the [TypeScript reference](compile.ts). The parity test compares final HTML for plain text, escaped punctuation, Unicode and an empty heading. It prints the Echo patch IDs. It does not compare two independently generated Echo patches.
 
 ```sh
-cargo test --locked -- --show-output
+make test
 cargo fmt --all --check
 cargo clippy --locked --all-targets --all-features -- -D warnings
 ```
@@ -60,7 +81,7 @@ The [proposal tests](tests/proposal.rs) check preview isolation, repeatability, 
 Run the second experiment with the same Rust toolchain.
 
 ```sh
-cargo run --locked --example compose
+make compose
 ```
 
 The [three programs](blocks/) receive identical addresses and a revision anchor. A toggles capitalization of the heading, B extends the paragraph and C writes the observed heading into the footer credit. All three plans start from the same article. The walkthrough applies A+B and B+C in both orders on separate copies and checks the final HTML. It then accepts A alone.

@@ -1,0 +1,14 @@
+{
+  "name": "OGEL Labs",
+  "build": {
+    "dockerfile": "../Dockerfile",
+    "context": "..",
+    "target": "development"
+  },
+  "workspaceFolder": "/workspaces/ogel-labs",
+  "workspaceMount": "source=${localWorkspaceFolder},target=/workspaces/ogel-labs,type=bind",
+  "mounts": [
+    "source=ogel-labs-target-${devcontainerId},target=/workspaces/ogel-labs/target,type=volume"
+  ],
+  "postCreateCommand": "make setup"
+}
