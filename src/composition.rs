@@ -145,18 +145,44 @@ impl Article {
     /// # Errors
     /// Refuses oversized output or a failed Echo evaluation.
     pub fn plan(&self, block: Block) -> Result<Edit, Refusal> {
-        let blocks::Rule {
-            read,
-            write,
-            expand,
-        } = block.rule();
-        let source = self.cell(read);
-        let next = expand(&source.text);
+        self.plan_package(block.package())
+    }
+
+    fn plan_package(&self, package: &[u8]) -> Result<Edit, Refusal> {
+        let elements = [Element::Heading, Element::Paragraph, Element::Footer];
+        let nodes = elements.map(Element::node);
+        let anchor = wire::hash(b"ogel.article/v1", self.versions().as_flattened());
+        let input = wire::article(anchor, nodes)?;
+        let host::Effect {
+            mut reads,
+            target,
+            next,
+            patch,
+        } = host::evaluate(
+            self.graph(),
+            "ogel.article@1.expand",
+            package,
+            &input,
+            nodes,
+            [9; 32],
+        )?;
         check(&next)?;
-        let observed = source.revision;
+        let element = |id| {
+            elements
+                .into_iter()
+                .find(|e| e.node() == id)
+                .ok_or(Refusal::UnexpectedPatch)
+        };
+        let write = element(target)?;
+        // Every replacement guards its destination. The lab admits at most
+        // one additional source, so no observed dependency can be dropped.
+        reads.remove(&target);
+        let read = element(reads.pop_first().unwrap_or(target))?;
+        if !reads.is_empty() {
+            return Err(Refusal::UnexpectedPatch);
+        }
+        let observed = self.cell(read).revision;
         let guard = self.cell(write).revision;
-        let anchor = wire::hash(&read.node().0, &wire::hash(&observed, &guard));
-        let patch = host::derive_on(self.graph(), write.node(), anchor, &next, [9; 32])?;
         Ok(Edit {
             read,
             write,
@@ -211,13 +237,13 @@ mod evidence {
     };
 
     #[test]
-    #[ignore = "awaiting source-driven Ambyte plans"]
     fn changing_only_the_program_reverses_the_dependency() -> Result<(), Refusal> {
         let base = Article::default();
         let a = base.plan(A)?;
         let b = base.plan(B)?;
         let c = base.plan(C)?;
-        let alternate = base.plan(C)?;
+        let alternate =
+            base.plan_package(include_bytes!(concat!(env!("OUT_DIR"), "/alternate.cbor")))?;
         assert_eq!(alternate.write(), c.write());
         assert_eq!(alternate.replacement(), "James — Selected projects");
         assert!(alternate.independent(&a));
@@ -233,7 +259,6 @@ mod evidence {
     }
 
     #[test]
-    #[ignore = "awaiting source-driven Ambyte plans"]
     fn restored_text_does_not_restore_the_observation() -> Result<(), Refusal> {
         let mut page = Article::default();
         let original = page.html();

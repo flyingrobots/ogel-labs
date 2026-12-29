@@ -1,0 +1,33 @@
+package ogel.article@1;
+use lawpack consumer.buffers@1 digest "sha256:7cac08540c061230a74e13f0487af2f0d5d7123de01f4f47dc7d6973751714fd" as fx;
+use target echo.dpo@2 digest "sha256:4e60b1297d4d5e38bb9029d225a7074c9e0a7932792cb8644276cdf7ceeb173c" as echo;
+
+type Article = { anchor: Bytes<exact=32>, heading: fx.BufferAddress, paragraph: fx.BufferAddress, footer: fx.BufferAddress };
+intent expand(input: Article) returns Bytes<exact=32>
+  profile fx.graphEffects basis input.anchor budget <= fx.budget
+{
+  let observed: fx.BufferAtom = fx.readBuffer(input.heading)
+    else {
+      missing(address) => fx.BufferMissing,
+      typeMismatch(address) => fx.BufferMalformed,
+      notAtom(address) => fx.BufferMalformed,
+      tooLarge(address) => fx.BufferMalformed,
+    };
+  let current: fx.BufferAtom = fx.readBuffer(input.footer)
+    else {
+      missing(address) => fx.BufferMissing,
+      typeMismatch(address) => fx.BufferMalformed,
+      notAtom(address) => fx.BufferMalformed,
+      tooLarge(address) => fx.BufferMalformed,
+    };
+  let expected = echo.attachmentValueDigest(input.footer.typeId, current);
+  let replace: fx.AtomReplace = {
+    atomBytes: b"James \xe2\x80\x94 " + observed,
+    atomType: input.footer.typeId,
+    expectedAtomDigest: expected,
+    nodeId: input.footer.nodeId,
+    warpId: input.footer.warpId,
+  };
+  let replaced: fx.Written = fx.replaceAtom(replace);
+  return expected;
+}

@@ -77,17 +77,22 @@ fn host(store: GraphStore) -> Result<(EffectPackageHost, WriterHeadKey), Refusal
     ))
 }
 
-fn install(host: &mut EffectPackageHost) -> Result<warp_core::InstalledEchoOperation, Refusal> {
-    let bytes = hex::decode(include_str!("../fixtures/bump.hex").trim())
-        .map_err(|_| Refusal::Echo("fixture"))?;
-    let identity = wire::hash(b"echo:operation-package:v1\0", &bytes);
-    if hex::encode(identity) != "5c0276fa2e762d4d726cffb8e2d65481749b55342f1e1db2d99c79fbab1e4564" {
+fn install(
+    host: &mut EffectPackageHost,
+    operation: &str,
+    bytes: &[u8],
+) -> Result<warp_core::InstalledEchoOperation, Refusal> {
+    let identity = wire::hash(b"echo:operation-package:v1\0", bytes);
+    if operation == OPERATION
+        && hex::encode(identity)
+            != "5c0276fa2e762d4d726cffb8e2d65481749b55342f1e1db2d99c79fbab1e4564"
+    {
         return Err(Refusal::Echo("package identity"));
     }
     let policy =
-        EchoOperationAdmissionPolicy::exact(identity, OPERATION, authority(), budget(ADMITTED));
+        EchoOperationAdmissionPolicy::exact(identity, operation, authority(), budget(ADMITTED));
     let admitted = host
-        .admit_echo_operation_package(&policy, bytes)
+        .admit_echo_operation_package(&policy, bytes.to_vec())
         .map_err(|_| Refusal::Echo("package admission"))?;
     host.install_admitted_echo_operation_package(admitted)
         .map_err(|_| Refusal::Echo("installation"))
@@ -107,17 +112,40 @@ pub(crate) fn derive_on(
     next: &str,
     grant: [u8; 32],
 ) -> Result<WarpTickPatchV1, Refusal> {
+    let bytes = include_bytes!(concat!(env!("OUT_DIR"), "/bump.cbor"));
+    let input = wire::input(target, anchor, next.as_bytes())?;
+    let effect = evaluate(store, OPERATION, bytes, &input, [target], grant)?;
+    if effect.next != next {
+        return Err(Refusal::UnexpectedPatch);
+    }
+    Ok(effect.patch)
+}
+
+pub(crate) struct Effect {
+    pub reads: std::collections::BTreeSet<NodeId>,
+    pub target: NodeId,
+    pub next: String,
+    pub patch: WarpTickPatchV1,
+}
+
+pub(crate) fn evaluate<const N: usize>(
+    store: GraphStore,
+    operation: &str,
+    bytes: &[u8],
+    input: &[u8],
+    nodes: [NodeId; N],
+    grant: [u8; 32],
+) -> Result<Effect, Refusal> {
     let (mut host, head) = host(store)?;
-    let installed = install(&mut host)?;
+    let installed = install(&mut host, operation, bytes)?;
     let program = installed
         .program()
         .as_effect_program()
         .ok_or(Refusal::Echo("program type"))?;
-    let input = wire::input(target, anchor, next.as_bytes())?;
     let basis = host
-        .echo_operation_evaluation_basis_v1(head, wire::application_basis(&input))
+        .echo_operation_evaluation_basis_v1(head, wire::application_basis(input))
         .map_err(|_| Refusal::Echo("basis"))?;
-    let envelope = wire::invocation(&installed, head, basis, &input, ADMITTED)?;
+    let envelope = wire::invocation(&installed, head, basis, input, ADMITTED)?;
     let policy = EchoOperationInvocationAdmissionPolicy::new(authority(), grant, budget(ADMITTED));
     let invoked = host
         .admit_echo_operation_invocation(&policy, &envelope)
@@ -132,16 +160,15 @@ pub(crate) fn derive_on(
         .map_err(|_| Refusal::Echo("frame"))?
         .with_footprint_law(program.footprint_law().clone())
         .map_err(|_| Refusal::Echo("footprint"))?;
-    let key = NodeKey {
-        warp_id: WARP,
-        local_id: target,
-    };
-    let reads = [TypedNodeRead {
-        node: key,
+    let aperture = nodes.map(|local_id| TypedNodeRead {
+        node: NodeKey {
+            warp_id: WARP,
+            local_id,
+        },
         absent_node_type: BUFFER_TYPE,
-    }];
+    });
     frame
-        .evaluate_effect(program, &input, &reads)
+        .evaluate_effect(program, input, &aperture)
         .map_err(|_| Refusal::Echo("evaluation"))?;
     let done = frame
         .into_effect_evaluation(1 << 20)
@@ -149,13 +176,41 @@ pub(crate) fn derive_on(
     let [EffectMutation::ReplaceAtom { node, atom, .. }] = done.mutations() else {
         return Err(Refusal::UnexpectedPatch);
     };
-    if *node != key || atom.type_id != ATOM_TYPE || atom.bytes.as_ref() != next.as_bytes() {
+    if node.warp_id != WARP || !nodes.contains(&node.local_id) || atom.type_id != ATOM_TYPE {
+        return Err(Refusal::UnexpectedPatch);
+    }
+    let target = node.local_id;
+    let next = String::from_utf8(atom.bytes.to_vec()).map_err(|_| Refusal::UnexpectedPatch)?;
+    let view = warp_core::edict_effects::EffectReadSetView::parse(done.read_set_image().as_bytes())
+        .map_err(|_| Refusal::Echo("read set"))?;
+    let mut reads = std::collections::BTreeSet::new();
+    for row in view.rows() {
+        let slot = &row.slot;
+        let id = NodeId(slot.local_id);
+        if slot.warp_id != WARP.0
+            || !nodes.contains(&id)
+            || slot.class > 1
+            || slot.owner != 0
+            || slot.plane != 0
+            || row.outcome != 0
+            || row.bucket != 0
+        {
+            return Err(Refusal::UnexpectedPatch);
+        }
+        reads.insert(id);
+    }
+    if !reads.contains(&target) {
         return Err(Refusal::UnexpectedPatch);
     }
     let derived = host
         .derive_echo_operation_effects(&invoked, done)
         .map_err(|_| Refusal::Echo("derivation"))?;
-    Ok(derived.patch().clone())
+    Ok(Effect {
+        reads,
+        target,
+        next,
+        patch: derived.patch().clone(),
+    })
 }
 
 pub(crate) fn preview(current: &str, patch: &WarpTickPatchV1) -> Result<String, Refusal> {

@@ -1,0 +1,29 @@
+{
+  "schema": "edict.application/v1",
+  "coordinate": "ogel.article@1",
+  "sources": [
+    "Block.ambyte"
+  ],
+  "lawpacks": [
+    {
+      "manifest": "vendor/buffer-bump/manifest.cbor",
+      "exports": "vendor/buffer-bump/exports.cbor",
+      "adapter": "vendor/buffer-bump/adapter.cbor",
+      "targetConfiguration": "vendor/buffer-bump/echo-operation-configuration.cbor"
+    }
+  ],
+  "target": {
+    "profile": "echo.dpo@2",
+    "providerPackage": "provider",
+    "pureIntrinsics": {
+      "catalog": "generated/resources/resource.target-intrinsics-3.cbor",
+      "required": [
+        {
+          "coordinate": "echo.dpo@2.attachmentValueDigest",
+          "contractVersion": "echo.content-address/v1"
+        }
+      ]
+    }
+  },
+  "outputDirectory": "application-output"
+}

@@ -102,3 +102,22 @@ pub(crate) fn invocation(
         ),
     ]))
 }
+
+pub(crate) fn article(
+    anchor: [u8; 32],
+    [heading, paragraph, footer]: [warp_core::NodeId; 3],
+) -> Result<Vec<u8>, Refusal> {
+    let address = |node: warp_core::NodeId| {
+        map([
+            ("nodeId", id(node.0)),
+            ("typeId", id(ATOM_TYPE.0)),
+            ("warpId", id(WARP.0)),
+        ])
+    };
+    encoded(&map([
+        ("anchor", id(anchor)),
+        ("heading", address(heading)),
+        ("paragraph", address(paragraph)),
+        ("footer", address(footer)),
+    ]))
+}

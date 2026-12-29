@@ -1,10 +1,8 @@
-//! Each author receives only the one observed string, never the article.
-use super::Element::{self, Footer, Heading, Paragraph};
-
+//! Select a compiled program by name.
 /// Independently evaluated article transformations.
 #[derive(Clone, Copy, Debug)]
 pub enum Block {
-    /// Capitalize the heading.
+    /// Toggle capitalization of the heading.
     A,
     /// Expand the paragraph.
     B,
@@ -12,40 +10,12 @@ pub enum Block {
     C,
 }
 
-pub(super) struct Rule {
-    pub read: Element,
-    pub write: Element,
-    pub expand: fn(&str) -> String,
-}
-
-fn heading(title: &str) -> String {
-    title.to_uppercase()
-}
-fn projects(summary: &str) -> String {
-    format!("{summary}: Wesley, Echo")
-}
-fn credit(title: &str) -> String {
-    format!("James — {title}")
-}
-
 impl Block {
-    pub(super) fn rule(self) -> Rule {
+    pub(super) fn package(self) -> &'static [u8] {
         match self {
-            Self::A => Rule {
-                read: Heading,
-                write: Heading,
-                expand: heading,
-            },
-            Self::B => Rule {
-                read: Paragraph,
-                write: Paragraph,
-                expand: projects,
-            },
-            Self::C => Rule {
-                read: Heading,
-                write: Footer,
-                expand: credit,
-            },
+            Self::A => include_bytes!(concat!(env!("OUT_DIR"), "/A.cbor")),
+            Self::B => include_bytes!(concat!(env!("OUT_DIR"), "/B.cbor")),
+            Self::C => include_bytes!(concat!(env!("OUT_DIR"), "/C.cbor")),
         }
     }
 }

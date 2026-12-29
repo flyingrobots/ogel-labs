@@ -11,7 +11,12 @@ use std::io::{self, Write};
 
 fn pair(base: &Article, label: &str, left: &Edit, right: &Edit) -> Result<(), ogel_labs::Refusal> {
     if !left.independent(right) {
-        println!("  {label}   DEPENDENT     A writes the heading C observed");
+        let overlap = if left.write() == right.read() || left.write() == right.write() {
+            left.write()
+        } else {
+            right.write()
+        };
+        println!("  {label}   DEPENDENT     conflict on {overlap:?}");
         return Ok(());
     }
     let mut forward = base.clone();
@@ -52,10 +57,13 @@ fn review() -> Result<(), ogel_labs::Refusal> {
     let base = Article::default();
     let original = [base.plan(A)?, base.plan(B)?, base.plan(C)?];
     let [a, b, c] = &original;
-    println!("OGEL LABS   /   02   COMPOSITION\n\n{}", base.html());
+    println!(
+        "OGEL LABS   /   02   AMBYTE + ECHO   /   COMPOSITION\n\n{}",
+        base.html()
+    );
     for (name, edit) in ['A', 'B', 'C'].into_iter().zip(&original) {
         println!(
-            "  {name}   reads {:?} → writes {:?}",
+            "  {name}   observes {:?} → guards and writes {:?}",
             edit.read(),
             edit.write()
         );
@@ -85,8 +93,9 @@ fn review() -> Result<(), ogel_labs::Refusal> {
             "b" => b,
             "c" => footer,
             "f" => {
-                fresh = Some(page.plan(C)?);
-                println!("C observed the current heading.");
+                let updated = page.plan(C)?;
+                println!("C observed {:?}.", updated.read());
+                fresh = Some(updated);
                 continue;
             }
             "r" => {
