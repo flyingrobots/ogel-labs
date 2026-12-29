@@ -1,0 +1,8 @@
+OGEL Labs
+Copyright 2026 James Ross
+
+Includes BumpBuffer.edict and its compiled package (bump.hex) from
+flyingrobots/echo at 845b53191fa487233b6e99f51af0c02551cdb06b.
+src/host.rs and src/wire.rs adapt the public attachment digest effect
+test and canonical publication helpers from that revision.
+Echo copyright James Ross Ω FLYING•ROBOTS. Apache License 2.0.

@@ -1,0 +1,177 @@
+// SPDX-License-Identifier: Apache-2.0
+//! Echo adapter adapted from the public attachment digest fixture.
+use crate::{Refusal, wire};
+use warp_core::edict_effects::{EffectMutation, TypedNodeRead};
+use warp_core::edict_pure::EvaluationLimits;
+use warp_core::{
+    AtomPayload, AttachmentValue, EchoOperationAdmissionPolicy, EchoOperationBudgetV1,
+    EchoOperationInvocationAdmissionPolicy, EffectPackageHost, EngineBuilder, GraphStore,
+    InboxPolicy, NodeId, NodeKey, NodeRecord, PlaybackMode, TypeId, WarpId, WarpTickPatchV1,
+    WorldlineId, WorldlineRuntime, WorldlineState, WriterHead, WriterHeadKey, make_head_id,
+};
+const OPERATION: &str = "consumer.buffers.program@1.bump";
+const AUTHORITY_LABEL: &[u8] = b"consumer.buffers.authority/v1";
+const BUFFER_TYPE: TypeId = TypeId([0x7b; 32]);
+/// The Buffer atom type, which is the frozen vector's atom type `02…`.
+pub(crate) const ATOM_TYPE: TypeId = TypeId([0x02; 32]);
+pub(crate) const WARP: WarpId = WarpId([0x71; 32]);
+const ROOT: NodeId = NodeId([0x72; 32]);
+pub(crate) const BUFFER: NodeId = NodeId([0x73; 32]);
+/// The lawpack's budget ceiling, which admission and invocation delegate.
+const ADMITTED: u64 = 4096;
+fn authority() -> [u8; 32] {
+    wire::hash(b"echo:operation-profile:v1\0", AUTHORITY_LABEL)
+}
+
+fn budget(steps: u64) -> EchoOperationBudgetV1 {
+    EchoOperationBudgetV1::new(steps, 4096, 4096)
+}
+
+fn limits() -> EvaluationLimits {
+    EvaluationLimits {
+        max_package_bytes: 1_048_576,
+        max_input_bytes: 65_536,
+        max_steps: 16_384,
+        max_allocated_bytes: 1_048_576,
+        max_output_bytes: 65_536,
+    }
+}
+fn graph(text: &str) -> GraphStore {
+    let mut store = GraphStore::new(WARP);
+    store.insert_node(ROOT, NodeRecord { ty: BUFFER_TYPE });
+    store.insert_node(BUFFER, NodeRecord { ty: BUFFER_TYPE });
+    store.set_node_attachment(
+        BUFFER,
+        Some(AttachmentValue::Atom(AtomPayload::new(
+            ATOM_TYPE,
+            text.as_bytes().to_vec().into(),
+        ))),
+    );
+    store
+}
+
+fn host(text: &str) -> Result<(EffectPackageHost, WriterHeadKey), Refusal> {
+    let store = graph(text);
+    let state =
+        WorldlineState::from_root_store(store.clone(), ROOT).map_err(|_| Refusal::Echo("root"))?;
+    let head = WriterHeadKey {
+        worldline_id: WorldlineId::from_bytes([0x74; 32]),
+        head_id: make_head_id("ogel"),
+    };
+    let mut runtime = WorldlineRuntime::new();
+    runtime
+        .register_worldline(head.worldline_id, state)
+        .map_err(|_| Refusal::Echo("worldline"))?;
+    runtime
+        .register_writer_head(WriterHead::with_routing(
+            head,
+            PlaybackMode::Play,
+            InboxPolicy::AcceptAll,
+            None,
+            true,
+        ))
+        .map_err(|_| Refusal::Echo("writer"))?;
+    let engine = EngineBuilder::new(store, ROOT).workers(1).build();
+    Ok((
+        EffectPackageHost::new(runtime, engine).map_err(|_| Refusal::Echo("host"))?,
+        head,
+    ))
+}
+
+fn install(host: &mut EffectPackageHost) -> Result<warp_core::InstalledEchoOperation, Refusal> {
+    let bytes = hex::decode(include_str!("../fixtures/bump.hex").trim())
+        .map_err(|_| Refusal::Echo("fixture"))?;
+    let identity = wire::hash(b"echo:operation-package:v1\0", &bytes);
+    let policy =
+        EchoOperationAdmissionPolicy::exact(identity, OPERATION, authority(), budget(ADMITTED));
+    let admitted = host
+        .admit_echo_operation_package(&policy, bytes)
+        .map_err(|_| Refusal::Echo("package admission"))?;
+    host.install_admitted_echo_operation_package(admitted)
+        .map_err(|_| Refusal::Echo("installation"))
+}
+
+pub(crate) fn derive(
+    anchor: [u8; 32],
+    current: &str,
+    next: &str,
+) -> Result<WarpTickPatchV1, Refusal> {
+    derive_with_policy(anchor, current, next, [9; 32])
+}
+fn derive_with_policy(
+    anchor: [u8; 32],
+    current: &str,
+    next: &str,
+    _grant: [u8; 32],
+) -> Result<WarpTickPatchV1, Refusal> {
+    let (mut host, head) = host(current)?;
+    let installed = install(&mut host)?;
+    let program = installed
+        .program()
+        .as_effect_program()
+        .ok_or(Refusal::Echo("program type"))?;
+    let input = wire::input(anchor, next.as_bytes())?;
+    let basis = host
+        .echo_operation_evaluation_basis_v1(head, wire::application_basis(&input))
+        .map_err(|_| Refusal::Echo("basis"))?;
+    let envelope = wire::invocation(&installed, head, basis, &input, ADMITTED)?;
+    let policy =
+        EchoOperationInvocationAdmissionPolicy::new(authority(), [9; 32], budget(ADMITTED));
+    let invoked = host
+        .admit_echo_operation_invocation(&policy, &envelope)
+        .map_err(|_| Refusal::Echo("invocation"))?;
+    let mut frame = host
+        .effect_evaluation_frame_v1(basis, &[], 0, budget(ADMITTED), limits())
+        .map_err(|_| Refusal::Echo("frame"))?
+        .with_footprint_law(program.footprint_law().clone())
+        .map_err(|_| Refusal::Echo("footprint"))?;
+    let key = NodeKey {
+        warp_id: WARP,
+        local_id: BUFFER,
+    };
+    let reads = [TypedNodeRead {
+        node: key,
+        absent_node_type: BUFFER_TYPE,
+    }];
+    frame
+        .evaluate_effect(program, &input, &reads)
+        .map_err(|_| Refusal::Echo("evaluation"))?;
+    let done = frame
+        .into_effect_evaluation(1 << 20)
+        .map_err(|_| Refusal::Echo("evidence"))?;
+    if !matches!(done.mutations(),[EffectMutation::ReplaceAtom{node,atom,..}] if *node==key && atom.type_id==ATOM_TYPE && atom.bytes.as_ref()==next.as_bytes())
+    {
+        return Err(Refusal::UnexpectedPatch);
+    }
+    let derived = host
+        .derive_echo_operation_effects(&invoked, done)
+        .map_err(|_| Refusal::Echo("derivation"))?;
+    Ok(derived.patch().clone())
+}
+
+pub(crate) fn preview(current: &str, patch: &WarpTickPatchV1) -> Result<String, Refusal> {
+    let state = WorldlineState::from_root_store(graph(current), ROOT)
+        .map_err(|_| Refusal::Echo("overlay"))?;
+    let mut overlay = state.warp_state().clone();
+    patch
+        .apply_to_state(&mut overlay)
+        .map_err(|_| Refusal::Echo("apply"))?;
+    let store = overlay.store(&WARP).ok_or(Refusal::UnexpectedPatch)?;
+    let Some(AttachmentValue::Atom(atom)) = store.node_attachment(&BUFFER) else {
+        return Err(Refusal::UnexpectedPatch);
+    };
+    String::from_utf8(atom.bytes.to_vec()).map_err(|_| Refusal::UnexpectedPatch)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    #[ignore = "pending grant and TypeScript comparison"]
+    fn echo_refuses_a_grant_other_than_the_envelope_grant() {
+        assert_eq!(
+            derive_with_policy([1; 32], "Portfolio", "Wesley", [8; 32]),
+            Err(Refusal::GrantMismatch)
+        );
+    }
+}

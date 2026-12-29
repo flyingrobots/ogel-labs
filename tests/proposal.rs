@@ -7,7 +7,6 @@
 use ogel_labs::{Document, Refusal, Scope};
 
 #[test]
-#[ignore = "pending Echo proposal implementation"]
 fn preview_applies_one_echo_patch_without_changing_the_source() {
     let mut page = Document::new("Portfolio").unwrap();
     let plan = page.propose("Wesley & <friends>").unwrap();
@@ -20,7 +19,6 @@ fn preview_applies_one_echo_patch_without_changing_the_source() {
 }
 
 #[test]
-#[ignore = "pending Echo proposal implementation"]
 fn read_only_review_refuses_an_otherwise_valid_edit() {
     let mut page = Document::new("Portfolio").unwrap();
     let edit = page.propose("Wesley").unwrap();
@@ -32,7 +30,6 @@ fn read_only_review_refuses_an_otherwise_valid_edit() {
 }
 
 #[test]
-#[ignore = "pending Echo proposal implementation"]
 fn a_competing_preview_cannot_overwrite_the_selected_version() {
     let mut page = Document::new("Portfolio").unwrap();
     let first = page.propose("Wesley").unwrap();
@@ -43,7 +40,6 @@ fn a_competing_preview_cannot_overwrite_the_selected_version() {
 }
 
 #[test]
-#[ignore = "pending Echo proposal implementation"]
 fn the_lawpack_limits_utf8_bytes_in_both_directions() {
     assert!(Document::new(&"é".repeat(33)).is_err());
     let page = Document::new(&"é".repeat(32)).unwrap();
